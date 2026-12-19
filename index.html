@@ -1,69 +1,617 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProofRun — Your AI agent says done. ProofRun shows the receipts.</title>
-<meta name="description" content="ProofRun wraps any command and records what actually happened into a hash-chained JSON receipt anyone can verify.">
+<meta name="description" content="ProofRun wraps any command and records what actually happened — exit code, duration, output, git state before and after — into a hash-chained JSON receipt anyone can verify.">
+<script>document.documentElement.classList.add('js')</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..900&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f1115;--card:#171a21;--text:#e8eaf0;--muted:#9aa3b2;--accent:#4ade80;--border:#262b36;--code:#0b0d11}
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
-.wrap{max-width:880px;margin:0 auto;padding:64px 24px 80px}
-.badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 14px;font-size:13px;color:var(--muted)}
-h1{font-size:56px;margin:20px 0 8px;letter-spacing:-1px}
-.tag{font-size:24px;color:var(--accent);margin:0 0 16px;font-weight:600}
-.lead{color:var(--muted);font-size:18px;max-width:680px}
-.btns{margin:32px 0;display:flex;gap:12px;flex-wrap:wrap}
-.btn{background:var(--accent);color:#08130c;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700}
-.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--border)}
-h2{margin:56px 0 16px;font-size:28px}
-pre{background:var(--code);border:1px solid var(--border);border-radius:12px;padding:18px 20px;overflow-x:auto;font-size:15px}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px}
-.card h3{margin:0 0 8px;font-size:17px}.card p{margin:0;color:var(--muted);font-size:15px}
-.limit{border-left:3px solid #f59e0b;background:var(--card);padding:16px 20px;border-radius:0 12px 12px 0;color:var(--muted)}
-footer{margin-top:72px;color:var(--muted);font-size:14px;border-top:1px solid var(--border);padding-top:24px}
-a{color:var(--accent)}
+:root{
+  --paper:#e9e6dd; --paper-2:#f4f1e8; --ink:#101418; --ink-2:#2a2f36;
+  --cobalt:#2438ff; --signal:#ff4b12; --lime:#c8f169; --muted:#565b52;
+  --line:rgba(16,20,24,.85); --line-soft:rgba(16,20,24,.22);
+  --ease:cubic-bezier(.16,1,.3,1); --ease2:cubic-bezier(.19,1,.22,1);
+  --pad:clamp(20px,4vw,64px);
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;overflow-x:clip}
+body{
+  background:var(--paper);color:var(--ink);
+  font-family:Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;
+  overflow-x:clip;cursor:auto;line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+::selection{background:var(--cobalt);color:#fff}
+a{color:inherit;cursor:pointer}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--signal);outline-offset:3px;border-radius:4px}
+.skip{position:absolute;left:16px;top:-80px;z-index:120;background:var(--ink);color:var(--paper);
+  padding:12px 18px;border-radius:999px;font-weight:700;transition:top .3s var(--ease)}
+.skip:focus{top:14px}
+
+/* Loader: only when JS is on, short, never gates content if JS fails */
+#loader{display:none}
+.js #loader{position:fixed;inset:0;z-index:90;background:var(--ink);color:var(--paper);
+  display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:var(--pad);
+  transition:transform .9s var(--ease2);pointer-events:none}
+#loader.done{transform:translateY(-101%)}
+#loader .count{font-size:clamp(72px,16vw,220px);font-weight:850;line-height:.8;letter-spacing:-.05em;font-stretch:75%}
+#loader .word{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:clamp(20px,3vw,38px)}
+#loader .bar{position:absolute;left:0;bottom:0;height:6px;background:var(--lime);width:0%}
+
+/* Cursor follower: decorative only. Native cursor is never hidden,
+   follower can never intercept a click (pointer-events:none). */
+#cursor{position:fixed;left:0;top:0;z-index:80;width:14px;height:14px;border-radius:50%;
+  background:var(--signal);pointer-events:none;opacity:0;
+  transform:translate(-50%,-50%);
+  transition:width .35s var(--ease),height .35s var(--ease),background .35s var(--ease),opacity .3s}
+#cursor.on{opacity:.92}
+#cursor.big{width:76px;height:76px;background:var(--lime)}
+#cursor span{position:absolute;inset:0;display:grid;place-items:center;
+  font:600 10px "JetBrains Mono",monospace;letter-spacing:.08em;color:var(--ink);
+  opacity:0;transition:opacity .25s;pointer-events:none}
+#cursor.big span{opacity:1}
+@media(pointer:coarse),(hover:none){#cursor{display:none!important}}
+
+#progress{position:fixed;top:0;left:0;height:3px;background:var(--cobalt);width:0;z-index:70;pointer-events:none}
+
+header{position:fixed;top:0;left:0;right:0;z-index:60;display:flex;justify-content:space-between;
+  align-items:center;gap:20px;padding:14px var(--pad);
+  background:color-mix(in srgb,var(--paper) 88%,transparent);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--line-soft)}
+.logo{font-weight:900;letter-spacing:-.03em;font-size:22px;text-decoration:none;min-height:44px;
+  display:inline-flex;align-items:center}
+.logo i{color:var(--signal);font-style:normal}
+nav{display:flex;gap:6px;font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.12em}
+nav a{position:relative;overflow:hidden;display:inline-flex;align-items:center;min-height:44px;
+  padding:0 12px;text-decoration:none;border-radius:999px}
+nav a b{display:block;font-weight:600;transition:transform .45s var(--ease)}
+nav a b+b{position:absolute;top:100%;left:12px;color:var(--cobalt)}
+@media(hover:hover) and (pointer:fine){
+  nav a:hover b{transform:translateY(-100%)}
+}
+@media(max-width:700px){nav a:nth-child(-n+2){display:none}}
+
+/* HERO */
+.hero{min-height:100svh;position:relative;padding:132px var(--pad) 44px;
+  display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
+#field{position:absolute;inset:0;width:100%;height:100%;opacity:.5;pointer-events:none}
+.hero-meta{position:relative;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.12em;margin-bottom:26px}
+h1{position:relative;font-size:clamp(58px,12.5vw,196px);line-height:.84;letter-spacing:-.045em;
+  font-weight:850;font-stretch:72%;text-transform:uppercase}
+h1 .serif{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;
+  text-transform:none;letter-spacing:-.02em;color:var(--cobalt)}
+.line{display:block;overflow:hidden;padding-bottom:.09em;margin-bottom:-.09em}
+.line>span{display:block}
+.js .line>span{transform:translateY(112%);transition:transform 1.1s var(--ease2)}
+.js body.ready .line>span,body.ready .line>span{transform:none}
+.line:nth-child(2)>span{transition-delay:.09s}
+.line:nth-child(3)>span{transition-delay:.18s}
+.hero-row{position:relative;display:grid;grid-template-columns:1.15fr .85fr auto;gap:32px;
+  align-items:end;margin-top:38px;border-top:1.5px solid var(--ink);padding-top:22px}
+.hero-row p{font-size:clamp(17px,1.6vw,22px);line-height:1.4;max-width:36ch}
+.hero-row .mono{font:400 12px/1.8 "JetBrains Mono",monospace;color:var(--muted)}
+.hero-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:900px){.hero-row{grid-template-columns:1fr}.hero-actions{justify-content:flex-start}}
+@media(max-width:480px){.hero{padding-top:112px}h1{font-size:clamp(52px,15vw,72px)}}
+
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:10px;
+  min-height:52px;border:1.5px solid var(--ink);border-radius:999px;padding:14px 26px;
+  font-weight:750;text-decoration:none;overflow:hidden;isolation:isolate;background:transparent;
+  color:var(--ink);transition:color .35s var(--ease),transform .45s var(--ease);white-space:nowrap}
+.btn::before{content:"";position:absolute;inset:0;background:var(--ink);z-index:-1;
+  border-radius:50% 50% 0 0;transform:translateY(103%) scaleY(1.4);
+  transition:transform .55s var(--ease);pointer-events:none}
+.btn.solid{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.btn.solid::before{background:var(--signal)}
+@media(hover:hover) and (pointer:fine){
+  .btn:hover{color:var(--paper)}
+  .btn:hover::before{transform:none;border-radius:0}
+}
+.btn:active{transform:scale(.98)}
+
+/* MARQUEE (clipped wrapper: rotation can never cause page overflow) */
+.marquee-wrap{overflow:hidden;padding:26px 0}
+.marquee{background:var(--ink);color:var(--paper);overflow:hidden;padding:16px 0;
+  transform:rotate(-1.1deg) scale(1.03)}
+.marquee-track{display:flex;width:max-content;will-change:transform}
+.marquee-track div{font-size:clamp(26px,4vw,52px);font-weight:800;letter-spacing:-.03em;
+  text-transform:uppercase;padding-right:.5em;white-space:nowrap;line-height:1.1}
+.marquee em{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;
+  text-transform:none;color:var(--lime)}
+
+section{padding:clamp(72px,11vw,150px) var(--pad)}
+.kicker{font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.14em;
+  display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  border-bottom:1.5px solid currentColor;padding-bottom:12px;margin-bottom:46px}
+h2{font-size:clamp(42px,7.2vw,108px);line-height:.92;letter-spacing:-.04em;font-weight:820;
+  font-stretch:78%;text-transform:uppercase;max-width:12ch}
+h2 em{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;
+  text-transform:none;color:var(--cobalt)}
+.lead{font-size:clamp(17px,1.7vw,21px);line-height:1.55;max-width:62ch;margin-top:26px;color:var(--ink-2)}
+code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.92em}
+
+/* Terminal / receipt code block */
+.terminal{margin-top:44px;background:var(--ink);color:#e8ead9;border-radius:22px;overflow:hidden;
+  box-shadow:0 30px 70px rgba(16,20,24,.22)}
+.terminal-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:12px 18px;border-bottom:1px solid rgba(255,255,255,.16);
+  font:600 11px "JetBrains Mono",monospace;letter-spacing:.12em;text-transform:uppercase}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;background:#3a4048}
+.dots i:first-child{background:var(--signal)}.dots i:nth-child(2){background:var(--lime)}
+.copy-btn{background:transparent;color:#e8ead9;border:1px solid rgba(255,255,255,.4);
+  border-radius:999px;min-height:44px;padding:8px 16px;font:600 11px "JetBrains Mono",monospace;
+  letter-spacing:.1em;text-transform:uppercase;transition:background .3s,color .3s}
+@media(hover:hover){.copy-btn:hover{background:var(--lime);color:var(--ink);border-color:var(--lime)}}
+.terminal pre{padding:24px;overflow-x:auto;font:400 clamp(13px,1.5vw,16px)/1.85 "JetBrains Mono",monospace}
+.terminal .c{color:#8b917f}.terminal .g{color:var(--lime)}.terminal .b{color:#93a5ff}
+
+/* INDEX rows: receipt contents */
+.index{margin-top:58px;border-top:1.5px solid var(--ink)}
+.row{display:grid;grid-template-columns:70px 1fr minmax(240px,34ch) auto;gap:22px;align-items:center;
+  padding:30px 10px;border-bottom:1.5px solid var(--ink);position:relative;
+  transition:padding .45s var(--ease),background .35s}
+.row .no{font:600 12px "JetBrains Mono",monospace;color:var(--muted)}
+.row h3{font-size:clamp(28px,4.2vw,58px);letter-spacing:-.035em;line-height:.95;font-weight:800;
+  transition:transform .45s var(--ease)}
+.row p{line-height:1.55;color:var(--ink-2)}
+.row .tag{font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.08em;
+  border:1.5px solid var(--ink);border-radius:999px;padding:8px 13px;white-space:nowrap}
+@media(hover:hover) and (pointer:fine){
+  .row:hover{padding-left:26px;background:rgba(255,255,255,.45)}
+  .row:hover h3{transform:translateX(6px)}
+}
+@media(max-width:900px){.row{grid-template-columns:44px 1fr}.row p{grid-column:2}.row .tag{grid-column:2;justify-self:start}}
+
+/* STICKY STORY */
+.story{background:var(--ink);color:var(--paper);border-radius:36px;margin:0 12px}
+.story h2 em{color:var(--lime)}
+.story .kicker{border-color:rgba(255,255,255,.5)}
+.story-grid{display:grid;grid-template-columns:1fr 1fr;gap:6vw;margin-top:56px}
+.stage{position:sticky;top:104px;height:min(62vh,560px);border-radius:24px;overflow:hidden;
+  background:linear-gradient(140deg,var(--cobalt),#101418 68%)}
+.stage .receipt{position:absolute;inset:28px;background:var(--paper-2);color:var(--ink);
+  border-radius:14px;padding:26px;font:400 clamp(12px,1.35vw,14px)/1.95 "JetBrains Mono",monospace;
+  transform:rotate(-2deg);box-shadow:0 30px 80px rgba(0,0,0,.5);overflow:hidden}
+.receipt b{color:var(--cobalt)}
+.receipt .ok{color:#137333;font-weight:600}
+.receipt .dim{color:var(--muted)}
+.chapter{min-height:58vh;display:flex;flex-direction:column;justify-content:center;
+  opacity:.32;transition:opacity .5s var(--ease)}
+.chapter.active{opacity:1}
+.chapter .num{font:600 12px "JetBrains Mono",monospace;color:var(--lime);letter-spacing:.12em}
+.chapter h3{font-size:clamp(32px,4vw,56px);letter-spacing:-.03em;line-height:.98;margin:14px 0}
+.chapter p{font-size:18px;line-height:1.6;color:#cfd2c8;max-width:44ch}
+@media(max-width:850px){
+  .story{margin:0;border-radius:0}
+  .story-grid{grid-template-columns:1fr}
+  .stage{top:82px;height:42vh;min-height:300px}
+  .chapter{min-height:42vh;opacity:.85}
+}
+
+/* BENTO */
+.bento{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:52px}
+.cell{border:1.5px solid var(--ink);border-radius:22px;padding:26px;min-height:218px;
+  display:flex;flex-direction:column;justify-content:space-between;gap:28px;overflow:hidden;
+  transition:transform .5s var(--ease)}
+.cell.wide{grid-column:span 2}
+.cell.blue{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+.cell.lime{background:var(--lime)}
+.cell.dark{background:var(--ink);color:var(--paper)}
+.cell .big{font-size:clamp(42px,5vw,74px);font-weight:850;letter-spacing:-.04em;line-height:.92}
+.cell p{line-height:1.5;max-width:36ch}
+.cell .mono{font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.12em}
+@media(hover:hover) and (pointer:fine){.cell:hover{transform:translateY(-6px)}}
+@media(max-width:850px){.bento{grid-template-columns:1fr 1fr}}
+@media(max-width:540px){.bento{grid-template-columns:1fr}.cell.wide{grid-column:auto}}
+
+/* Honest limit */
+.limit{margin-top:44px;border:1.5px solid var(--ink);border-left:10px solid var(--signal);
+  border-radius:18px;padding:30px;background:var(--paper-2);
+  font-size:clamp(17px,1.8vw,21px);line-height:1.6;max-width:76ch}
+
+/* Reveal: visible by default; JS enhances. Never traps content. */
+.js .rv{opacity:0;transform:translateY(34px);
+  transition:opacity .9s var(--ease),transform .9s var(--ease);transition-delay:var(--d,0s)}
+.js .rv.in{opacity:1;transform:none}
+
+footer{background:var(--cobalt);color:#fff;padding:88px var(--pad) 30px;overflow:hidden}
+footer .cta{font-size:clamp(50px,9.5vw,144px);line-height:.87;font-weight:850;
+  letter-spacing:-.045em;text-transform:uppercase}
+footer .cta em{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;
+  text-transform:none;color:var(--lime)}
+footer .btn{border-color:#fff;color:#fff;margin-top:38px}
+footer .btn::before{background:var(--ink)}
+.foot-row{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-top:64px;
+  padding-top:20px;border-top:1px solid rgba(255,255,255,.45);
+  font:600 11px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.12em}
+.foot-row a{display:inline-flex;align-items:center;min-height:44px}
+
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .js .line>span,.js .rv{transform:none!important;opacity:1!important}
+  #loader,#cursor{display:none!important}
+  .chapter{opacity:1}
+  .marquee{transform:none}
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-<span class="badge">Open source · No server · No accounts</span>
-<h1>ProofRun</h1>
-<p class="tag">Your AI agent says "done." ProofRun shows the receipts.</p>
-<p class="lead">ProofRun wraps any command and records what actually happened — exit code, duration, output, and git state before and after — into a hash-chained JSON receipt that anyone can verify and nobody can quietly edit afterwards.</p>
-<div class="btns">
-<a class="btn" href="https://github.com/judd69/proofrun">View on GitHub</a>
-<a class="btn ghost" href="#quickstart">Quick start</a>
+<a class="skip" href="#main">Skip to content</a>
+<div id="loader" aria-hidden="true"><div class="word">proof, not promises…</div><div class="count" id="count">0</div><div class="bar" id="bar"></div></div>
+<div id="progress" aria-hidden="true"></div>
+<div id="cursor" aria-hidden="true"><span>OPEN</span></div>
+
+<header>
+  <a class="logo" href="#top" aria-label="ProofRun home">PROOFRUN<i>.</i></a>
+  <nav aria-label="Primary">
+    <a href="#quickstart"><b>Quick start</b><b aria-hidden="true">Quick start</b></a>
+    <a href="#receipt"><b>Receipt</b><b aria-hidden="true">Receipt</b></a>
+    <a href="#how"><b>How</b><b aria-hidden="true">How</b></a>
+    <a href="https://github.com/judd69/proofrun"><b>GitHub ↗</b><b aria-hidden="true">GitHub ↗</b></a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-meta"><span>Open source · MIT</span><span>No server · No accounts</span><span>Node ≥ 22.6</span></div>
+  <h1 aria-label="Your agent says done. Show receipts.">
+    <span class="line" aria-hidden="true"><span>Your agent</span></span>
+    <span class="line" aria-hidden="true"><span>says <span class="serif">done.</span></span></span>
+    <span class="line" aria-hidden="true"><span>Show receipts.</span></span>
+  </h1>
+  <div class="hero-row">
+    <p>ProofRun wraps any command and records what actually happened — exit code, duration, output, and git state before and after — into a hash-chained JSON receipt anyone can verify.</p>
+    <div class="mono">SCROLL ↓<br>10/10 tests passing<br>Zero runtime dependencies</div>
+    <div class="hero-actions">
+      <a class="btn solid magnetic" href="https://github.com/judd69/proofrun" data-cursor>View on GitHub ↗</a>
+      <a class="btn magnetic" href="#quickstart" data-cursor>Quick start</a>
+    </div>
+  </div>
+</section>
+
+<div class="marquee-wrap" aria-hidden="true">
+  <div class="marquee"><div class="marquee-track" id="marquee">
+    <div>Run — Record — <em>verify</em> — Repeat —&nbsp;</div>
+    <div>Run — Record — <em>verify</em> — Repeat —&nbsp;</div>
+  </div></div>
 </div>
 
-<h2 id="quickstart">Quick start</h2>
-<pre><code># Node &gt;= 22.6, zero runtime dependencies
+<section id="quickstart">
+  <div class="kicker"><span>01 · Quick start</span><span>Two commands</span></div>
+  <h2 class="rv">Wrap it. <em>Prove</em> it.</h2>
+  <p class="lead rv">From a source checkout today; <code>npx proofrun run -- npm test</code> once published to npm. <code>run</code> exits with the wrapped command's exit code — 130 if interrupted — so it drops into scripts and CI without masking failures.</p>
+  <div class="terminal rv">
+    <div class="terminal-bar">
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>terminal</span>
+      <button class="copy-btn" type="button" id="copyBtn" aria-live="polite">Copy</button>
+    </div>
+    <pre id="quickstartCode"><code><span class="c"># Node &gt;= 22.6, zero runtime dependencies</span>
 git clone https://github.com/judd69/proofrun
 cd proofrun
 
-node src/cli.ts run -- npm test
-node src/cli.ts verify receipt.json</code></pre>
-<p class="lead">Once published to npm: <code>npx proofrun run -- npm test</code>. <code>run</code> exits with the wrapped command's exit code (130 if interrupted), so it drops into scripts and CI without masking failures.</p>
+<span class="b">node</span> src/cli.ts run -- npm test
+<span class="b">node</span> src/cli.ts verify receipt.json
+<span class="g"># receipt OK — 2 entries</span></code></pre>
+  </div>
+</section>
 
-<h2>What the receipt contains</h2>
-<div class="grid">
-<div class="card"><h3>Start entry</h3><p>Command (secret-redacted), working directory, start time, and a git snapshot before: branch, HEAD, staged / unstaged / untracked files, diff hash and diffstat.</p></div>
-<div class="card"><h3>Result entry</h3><p>Exit code, signal, interrupted flag, duration, stdout/stderr (redacted, size-capped, with a SHA-256 of the full stream), git snapshot after, changed paths, and whether HEAD moved.</p></div>
-<div class="card"><h3>Hash chain</h3><p>Deterministic serialisation with keys sorted at every depth. Each entry hashes its contents plus the previous hash, so edits and reordering break verification.</p></div>
-<div class="card"><h3>Secret redaction</h3><p>Private keys, cloud and API tokens, JWTs, bearer headers and URL credentials are redacted from output and command arguments before anything is written.</p></div>
-</div>
+<section id="receipt" style="padding-top:20px">
+  <div class="kicker"><span>02 · Inside the receipt</span><span>Two hash-chained entries</span></div>
+  <h2 class="rv">Every claim, <em>itemised</em></h2>
+  <div class="index">
+    <article class="row rv">
+      <span class="no">/01</span><h3>Start entry</h3>
+      <p>Command (secret-redacted), working directory, start time, and a git snapshot before: branch, HEAD, staged / unstaged / untracked files, diff hash and diffstat.</p>
+      <span class="tag">Before</span>
+    </article>
+    <article class="row rv">
+      <span class="no">/02</span><h3>Result entry</h3>
+      <p>Exit code, signal, interrupted flag, duration, stdout/stderr (redacted, size-capped, with a SHA-256 of the full stream), git snapshot after, changed paths, and whether HEAD moved.</p>
+      <span class="tag">After</span>
+    </article>
+    <article class="row rv">
+      <span class="no">/03</span><h3>Hash chain</h3>
+      <p>Deterministic serialisation with keys sorted at every depth. Each entry hashes its contents plus the previous hash, so edits and reordering break verification.</p>
+      <span class="tag">SHA-256</span>
+    </article>
+    <article class="row rv">
+      <span class="no">/04</span><h3>Secret redaction</h3>
+      <p>Private keys, cloud and API tokens, JWTs, bearer headers and URL credentials are redacted from output and command arguments before anything is written.</p>
+      <span class="tag">Best-effort</span>
+    </article>
+  </div>
+</section>
 
-<h2>Verify</h2>
-<pre><code>node src/cli.ts verify receipt.json
-# receipt OK — 2 entries</code></pre>
-<p class="lead">Verification recomputes the whole chain. Editing an exit code, reordering entries, or swapping the head hash all fail.</p>
+<section class="story" id="how">
+  <div class="kicker"><span>03 · How verification works</span><span>Recompute everything</span></div>
+  <h2 class="rv">Trust, <em>recomputed</em></h2>
+  <div class="story-grid">
+    <div class="stage" aria-hidden="true">
+      <div class="receipt" id="receiptCard">
+        <b>$ proofrun</b> run -- npm test<br>
+        <span class="dim">seq 0 · start</span><br>
+        git&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;branch main · HEAD a1b2c3<br>
+        <span class="dim">seq 1 · result</span><br>
+        exit_code&nbsp;&nbsp;0<br>
+        duration&nbsp;&nbsp;&nbsp;recorded<br>
+        secrets&nbsp;&nbsp;&nbsp;&nbsp;redacted before write<br>
+        chain&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;sha256(prev + entry)<br>
+        head&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;final hash carried<br>
+        <span class="ok">✓ VERIFY RECOMPUTES THE CHAIN</span>
+      </div>
+    </div>
+    <div>
+      <article class="chapter">
+        <span class="num">CHAPTER 01</span><h3>The claim</h3>
+        <p>An agent says the tests passed. Nobody checked. The gap between claim and evidence is where bugs — and trust — go to die.</p>
+      </article>
+      <article class="chapter">
+        <span class="num">CHAPTER 02</span><h3>The receipt</h3>
+        <p>Wrap any command. Exit code, output, git state before and after — sealed into one JSON file. Editing an exit code, reordering entries, or swapping the head hash all fail verification.</p>
+      </article>
+      <article class="chapter">
+        <span class="num">CHAPTER 03</span><h3>The proof</h3>
+        <p><code>node src/cli.ts verify receipt.json</code> recomputes the whole chain from scratch. Anyone with the file can check it. No server to trust, no account to create.</p>
+      </article>
+    </div>
+  </div>
+</section>
 
-<h2>Honest limitations</h2>
-<div class="limit">The hash chain proves the receipt was not altered <em>after</em> creation. It does not prove the recorded facts were true — a determined liar can forge a receipt from scratch. Signing and anchoring in CI, where the runner is trusted, is the planned answer. Redaction is pattern-based and best-effort. Windows is untested.</div>
+<section id="facts">
+  <div class="kicker"><span>04 · Facts, not adjectives</span><span>M1 · Shipped</span></div>
+  <h2 class="rv">Small tool. <em>Sharp</em> edges.</h2>
+  <div class="bento">
+    <div class="cell wide blue rv"><span class="mono">Test suite</span>
+      <div><div class="big"><span data-count="10">10</span>/10</div>
+      <p>Success, failure, interruption, missing git, tampered and reordered receipts, redaction, output limits, deterministic serialisation.</p></div></div>
+    <div class="cell lime rv" style="--d:.08s"><span class="mono">Runtime deps</span>
+      <div><div class="big">0</div><p>Zero runtime dependencies. Node ≥ 22.6 and one JSON file.</p></div></div>
+    <div class="cell rv" style="--d:.16s"><span class="mono">Exit codes</span>
+      <div><div class="big">130</div><p>Interrupted runs still write a receipt and exit 130 — failures are never masked.</p></div></div>
+    <div class="cell dark rv"><span class="mono">Output cap</span>
+      <div><div class="big">64K</div><p>Bytes kept per stream by default; the full-stream SHA-256 is always recorded.</p></div></div>
+    <div class="cell wide rv" style="--d:.08s"><span class="mono">Roadmap</span>
+      <div><div class="big">M2 → M3</div>
+      <p>HTML/Markdown report rendering a receipt, then a least-privilege GitHub Action attaching receipts to PRs. Not shipped yet — stated plainly.</p></div></div>
+  </div>
 
-<footer>ProofRun · Built by <a href="https://github.com/judd69">Jude Davies</a> · <a href="https://github.com/judd69/proofrun">github.com/judd69/proofrun</a> · 10/10 tests passing</footer>
-</div>
+  <div class="limit rv">
+    <strong>Honest limitation.</strong> The hash chain proves the receipt was not altered <em>after</em> creation. It does not prove the recorded facts were true — a determined liar can forge a receipt from scratch. Signing and anchoring in CI, where the runner is trusted, is the planned answer. Redaction is pattern-based and best-effort. Windows is untested.
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="cta rv">Don't trust<br><em>“done.”</em></div>
+  <a class="btn magnetic" href="https://github.com/judd69/proofrun" data-cursor>github.com/judd69/proofrun ↗</a>
+  <div class="foot-row">
+    <span>© 2026 Jude Davies · MIT</span>
+    <span>ProofRun M1</span>
+    <a href="https://github.com/judd69">Built by Jude Davies</a>
+    <a href="#top" id="topLink">Back to top ↑</a>
+  </div>
+</footer>
+<script>
+(function(){
+'use strict';
+var $=function(s){return document.querySelector(s)};
+var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
+var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+var finePointer=window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+
+/* ---- Loader: short, click-through (pointer-events:none in CSS),
+        with a hard failsafe so content can never stay gated. ---- */
+var loader=$('#loader');
+function finishLoad(){
+  document.body.classList.add('ready');
+  if(loader){loader.classList.add('done');
+    window.setTimeout(function(){if(loader.parentNode)loader.parentNode.removeChild(loader)},1000);}
+}
+if(reduced||!loader){finishLoad();}
+else{
+  var count=$('#count'),bar=$('#bar'),n=0;
+  var tick=window.setInterval(function(){
+    n=Math.min(100,n+Math.ceil(Math.random()*16)+6);
+    if(count)count.textContent=n;
+    if(bar)bar.style.width=n+'%';
+    if(n>=100){window.clearInterval(tick);window.setTimeout(finishLoad,140);}
+  },60);
+  window.setTimeout(finishLoad,1800); /* failsafe */
+}
+
+/* ---- Shared state for the single rAF loop ---- */
+var pointerX=window.innerWidth/2,pointerY=window.innerHeight/2;
+var cursorX=pointerX,cursorY=pointerY,cursorSeen=false;
+var scrollVel=0,lastY=window.scrollY,marqueeX=0;
+var heroVisible=true,marqueeVisible=true,canvasT=0;
+
+/* ---- Cursor follower: decorative, pointer-events:none, native
+        cursor always visible. Only on fine pointers. ---- */
+var cursor=$('#cursor');
+if(cursor&&finePointer&&!reduced){
+  window.addEventListener('pointermove',function(e){
+    pointerX=e.clientX;pointerY=e.clientY;
+    if(!cursorSeen){cursorSeen=true;cursorX=pointerX;cursorY=pointerY;
+      cursor.classList.add('on');}
+  },{passive:true});
+  document.addEventListener('mouseleave',function(){cursor.classList.remove('on');cursorSeen=false;});
+  window.addEventListener('blur',function(){cursor.classList.remove('on','big');cursorSeen=false;});
+  $$('[data-cursor],button,summary').forEach(function(el){
+    el.addEventListener('pointerenter',function(){cursor.classList.add('big')});
+    el.addEventListener('pointerleave',function(){cursor.classList.remove('big')});
+  });
+}else if(cursor){cursor.style.display='none';}
+
+/* ---- Magnetic buttons: subtle pull, always reset, click target
+        stays under the pointer (small factor on purpose). ---- */
+if(finePointer&&!reduced){
+  $$('.magnetic').forEach(function(el){
+    el.addEventListener('pointermove',function(e){
+      var r=el.getBoundingClientRect();
+      var dx=(e.clientX-r.left-r.width/2)*0.12;
+      var dy=(e.clientY-r.top-r.height/2)*0.18;
+      el.style.transform='translate('+dx.toFixed(1)+'px,'+dy.toFixed(1)+'px)';
+    });
+    el.addEventListener('pointerleave',function(){el.style.transform='';});
+    el.addEventListener('blur',function(){el.style.transform='';});
+  });
+}
+
+/* ---- Scroll: progress + velocity for marquee/receipt tilt ---- */
+var progress=$('#progress'),receipt=$('#receiptCard');
+function onScroll(){
+  var h=document.documentElement;
+  var max=h.scrollHeight-window.innerHeight;
+  if(progress)progress.style.width=(max>0?(window.scrollY/max*100):0)+'%';
+  scrollVel=window.scrollY-lastY;lastY=window.scrollY;
+  if(receipt&&!reduced){
+    var tilt=-2+Math.max(-3,Math.min(3,scrollVel*0.03));
+    receipt.style.transform='rotate('+tilt.toFixed(2)+'deg)';
+  }
+}
+window.addEventListener('scroll',onScroll,{passive:true});
+onScroll();
+
+/* ---- Hero canvas: hash-chain contour field, pointer swell.
+        Paused off-screen / hidden tab; DPR capped. ---- */
+var canvas=$('#field'),ctx=canvas?canvas.getContext('2d'):null;
+var cW=0,cH=0,cDpr=1,heroPointerX=-9999;
+function sizeCanvas(){
+  if(!canvas)return;
+  cDpr=Math.min(window.devicePixelRatio||1,1.5);
+  cW=canvas.width=Math.max(1,Math.round(canvas.offsetWidth*cDpr));
+  cH=canvas.height=Math.max(1,Math.round(canvas.offsetHeight*cDpr));
+}
+if(canvas&&ctx&&!reduced){
+  sizeCanvas();
+  var resizeTimer;
+  window.addEventListener('resize',function(){
+    window.clearTimeout(resizeTimer);resizeTimer=window.setTimeout(sizeCanvas,150);
+  });
+  var hero=$('.hero');
+  if(hero&&finePointer){
+    hero.addEventListener('pointermove',function(e){
+      var r=canvas.getBoundingClientRect();
+      heroPointerX=(e.clientX-r.left)*cDpr;
+    },{passive:true});
+    hero.addEventListener('pointerleave',function(){heroPointerX=-9999;});
+  }
+}
+function drawField(){
+  if(!ctx||!cW)return;
+  canvasT+=0.008;
+  ctx.clearRect(0,0,cW,cH);
+  ctx.strokeStyle='rgba(36,56,255,.32)';
+  ctx.lineWidth=cDpr;
+  var step=16*cDpr,swellR=230*cDpr;
+  for(var i=0;i<24;i++){
+    ctx.beginPath();
+    for(var x=0;x<=cW;x+=step){
+      var base=cH*0.16+i*cH*0.034;
+      var d=(x-heroPointerX)/swellR;
+      var swell=Math.exp(-d*d)*38*cDpr;
+      var y=base+Math.sin(x*0.0016/cDpr+canvasT+i*0.55)*20*cDpr-swell;
+      if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+}
+
+/* ---- Visibility gates for ambient work ---- */
+if('IntersectionObserver' in window){
+  var visIO=new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.target.classList.contains('hero'))heroVisible=e.isIntersecting;
+      if(e.target.classList.contains('marquee-wrap'))marqueeVisible=e.isIntersecting;
+    });
+  },{threshold:0});
+  var heroEl=$('.hero'),marqueeWrap=$('.marquee-wrap');
+  if(heroEl)visIO.observe(heroEl);
+  if(marqueeWrap)visIO.observe(marqueeWrap);
+}
+
+/* ---- ONE rAF owner: cursor lerp + marquee + canvas ---- */
+var track=$('#marquee');
+function loop(){
+  if(cursor&&finePointer&&!reduced&&cursorSeen){
+    cursorX+=(pointerX-cursorX)*0.18;
+    cursorY+=(pointerY-cursorY)*0.18;
+    cursor.style.transform='translate('+cursorX.toFixed(1)+'px,'+cursorY.toFixed(1)+'px) translate(-50%,-50%)';
+  }
+  if(track&&!reduced&&marqueeVisible&&!document.hidden){
+    marqueeX-=(1.3+Math.min(12,Math.abs(scrollVel)*0.3));
+    scrollVel*=0.92;
+    var w=track.children[0]?track.children[0].offsetWidth:0;
+    if(w&&-marqueeX>=w)marqueeX+=w;
+    var skew=Math.max(-7,Math.min(7,-scrollVel*0.22));
+    track.style.transform='translateX('+marqueeX.toFixed(1)+'px) skewX('+skew.toFixed(2)+'deg)';
+  }
+  if(ctx&&!reduced&&heroVisible&&!document.hidden)drawField();
+  window.requestAnimationFrame(loop);
+}
+if(!reduced)window.requestAnimationFrame(loop);
+
+/* ---- Reveals, chapters, counters (once). Fallback: show all. ---- */
+function showAll(){$$('.rv,.chapter').forEach(function(el){el.classList.add('in','active')});}
+if(reduced||!('IntersectionObserver' in window)){showAll();}
+else{
+  var io=new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(!e.isIntersecting)return;
+      e.target.classList.add('in','active');
+      var counters=e.target.querySelectorAll?e.target.querySelectorAll('[data-count]'):[];
+      Array.prototype.forEach.call(counters,function(el){
+        var end=parseInt(el.getAttribute('data-count'),10)||0,n=0;
+        el.textContent='0';
+        var t=window.setInterval(function(){
+          n++;el.textContent=n;if(n>=end)window.clearInterval(t);
+        },70);
+      });
+      io.unobserve(e.target);
+    });
+  },{threshold:0.18,rootMargin:'0px 0px -6% 0px'});
+  $$('.rv,.chapter').forEach(function(el){io.observe(el)});
+  window.setTimeout(showAll,6000); /* never leave content hidden */
+}
+
+/* ---- Copy quick-start (plain text, with fallback) ---- */
+var copyBtn=$('#copyBtn');
+if(copyBtn){
+  copyBtn.addEventListener('click',function(){
+    var text=[
+      'git clone https://github.com/judd69/proofrun',
+      'cd proofrun',
+      'node src/cli.ts run -- npm test',
+      'node src/cli.ts verify receipt.json'
+    ].join('\n');
+    function done(ok){
+      copyBtn.textContent=ok?'Copied ✓':'Copy failed';
+      window.setTimeout(function(){copyBtn.textContent='Copy'},2200);
+    }
+    function fallback(){
+      var ta=document.createElement('textarea');
+      ta.value=text;ta.setAttribute('readonly','');
+      ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();
+      var ok=false;
+      try{ok=document.execCommand('copy')}catch(err){ok=false}
+      document.body.removeChild(ta);done(ok);
+    }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){done(true)},fallback);
+    }else{fallback();}
+  });
+}
+})();
+</script>
 </body>
 </html>
