@@ -85,4 +85,4 @@ output-size limits, deterministic serialisation, SIGINT interruption
   receipts to PRs.
 - **M4:** README demo GIF, launch.
 
-MIT licensed.
+MIT licensed — see [LICENSE](LICENSE).
